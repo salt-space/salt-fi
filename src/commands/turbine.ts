@@ -3,6 +3,7 @@ import type { Salt } from "salt-sdk";
 import { type Address, createPublicClient, erc20Abi, formatUnits, http, maxUint256, parseUnits } from "viem";
 import { CHAIN_BY_ID, rpcUrl } from "../chains.js";
 import { network } from "../env.js";
+import { signatureOrHeld } from "../approvals.js";
 import { reportError } from "../errors.js";
 import { getQuote } from "../lifi.js";
 import { pickOrganisation, select } from "../prompts.js";
@@ -300,7 +301,7 @@ export async function turbineSlowSwapFlow(salt: Salt, walletClient: SaltWalletCl
     s2.start("Signing the Permit2 permit (MPC ceremony)");
     const ceremony = await salt.signTypedData({ accountId, signer: walletClient, typedData });
     ceremony.on("presence", (e) => s2.message(`Signing Permit2 — waiting for signers: ${e.joined}/${e.total} joined`));
-    const { signature } = await ceremony.wait();
+    const signature = signatureOrHeld(await ceremony.wait());
     s2.stop("Permit2 permit signed");
     signedPermit = { signature: toPrimitiveSignature(signature), permit };
   } catch (err) {
@@ -318,7 +319,7 @@ export async function turbineSlowSwapFlow(salt: Salt, walletClient: SaltWalletCl
     s3.start("Signing the order (MPC ceremony)");
     const ceremony = await salt.signTypedData({ accountId, signer: walletClient, typedData });
     ceremony.on("presence", (e) => s3.message(`Signing order — waiting for signers: ${e.joined}/${e.total} joined`));
-    const { signature } = await ceremony.wait();
+    const signature = signatureOrHeld(await ceremony.wait());
     s3.stop("Order signed");
     auth = { signer: owner, nonce, deadline, signature: toPrimitiveSignature(signature) };
   } catch (err) {

@@ -61,11 +61,10 @@ export const POLICY_TYPE_LABEL: Record<PolicyType, string> = {
   denied_message_proposers: "Denied message proposers",
   transaction_limit_token_denominated: "Per-transaction limit",
   contract_param_restriction: "Contract call restriction",
-  nominated_approvers: "Nominated approvers",
 };
 
-/** Policy types this app can create (nominated_approvers is not creatable in Salt). */
-export const CREATABLE_POLICY_TYPES: { value: Exclude<PolicyType, "nominated_approvers">; label: string; hint: string }[] = [
+/** Policy types this app can create: all of them. */
+export const CREATABLE_POLICY_TYPES: { value: PolicyType; label: string; hint: string }[] = [
   { value: "allowed_recipients", label: POLICY_TYPE_LABEL.allowed_recipients, hint: "only these addresses may receive funds" },
   { value: "denied_recipients", label: POLICY_TYPE_LABEL.denied_recipients, hint: "these addresses may not receive funds" },
   { value: "denied_proposers", label: POLICY_TYPE_LABEL.denied_proposers, hint: "these signers may not initiate transfers" },
@@ -188,7 +187,33 @@ export function describePolicy(policy: Policy, resolveLabel?: (address: string) 
     }
   }
 
+  // salt-sdk 0.0.46: a policy with an approval is a gate. What it covers is held for approval
+  // rather than rejected.
+  if (policy.approval) {
+    const approvers = policy.approval.approvers.map((a) => {
+      const label = resolveLabel?.(a);
+      return label ? `${label} (${a})` : a;
+    });
+    lines.push(`  approval: held for ${approvers.join(", ")} to approve, within ${formatWindow(policy.approval.window)}`);
+  }
+
   return lines.length > 0 ? `${header}\n${lines.join("\n")}` : header;
+}
+
+/** An approval window in seconds, in the largest whole unit: "1 hour", "90 minutes", "45 seconds". */
+export function formatWindow(seconds: number): string {
+  const units: [number, string][] = [
+    [86_400, "day"],
+    [3_600, "hour"],
+    [60, "minute"],
+  ];
+  for (const [size, name] of units) {
+    if (seconds >= size && seconds % size === 0) {
+      const n = seconds / size;
+      return `${n} ${name}${n === 1 ? "" : "s"}`;
+    }
+  }
+  return `${seconds} second${seconds === 1 ? "" : "s"}`;
 }
 
 /** Format a base-unit amount for display alongside the raw value. */

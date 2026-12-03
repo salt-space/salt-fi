@@ -383,8 +383,8 @@ Creating an account and sending a transaction can cost a small fee; see
   policies?", "copy my whitelist to all chains", "copy account A's policies
   onto account B", or "I'm going to trade on AAVE — what should I restrict?".
   Every change it proposes is shown and confirmed before it's applied.
-  Requests Salt can't express yet (time-scheduled access, cumulative limits,
-  enforced approvals) are logged to
+  Requests Salt can't express yet (time-scheduled access, cumulative limits)
+  are logged to
   [`docs/requested-policies.md`](docs/requested-policies.md) for the Salt
   team. Requires an `ANTHROPIC_API_KEY` in `.env` (this is the only feature
   that needs one); powered by Claude via the Anthropic SDK.
@@ -404,6 +404,16 @@ messages too.
 A policy on all chains (`*`) and one on a specific chain, of the same type, are
 checked as one combined list on that chain: an address on either whitelist is
 allowed, and both blocklists, limits and restrictions apply.
+
+From salt-sdk 0.0.46, a policy can carry an **approval**: a list of
+collaborators and a time window. That makes it a gate rather than a rule.
+Instead of rejecting a transaction or message outside its params, Salt holds
+it until every approver has approved. Manage policies and the policy
+pre-flight (Swap, Bridge, Hinkal) show a policy's approval, and an app flow
+whose transaction or message is held says who has to approve and by when.
+This app can't set approvals, approve, or sign a held transaction once it's
+approved (`resumeApprovedTx` / `resumeApprovedMessage` in the SDK); editing a
+policy here keeps the approval it has.
 
 ## Fees (x402)
 

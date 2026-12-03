@@ -2,6 +2,7 @@ import * as p from "@clack/prompts";
 import type { Salt, SaltAccount, SaltTypedData } from "salt-sdk";
 import { createPublicClient, encodeFunctionData, erc20Abi, formatUnits, http, parseAbi, parseUnits, type Address, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
+import { HeldForApprovalError, isHeldForApproval, signatureOrHeld } from "../approvals.js";
 import { CHAIN_BY_ID, explorerTxUrl, hyperEvmChain, rpcUrl } from "../chains.js";
 import { reportError } from "../errors.js";
 import {
@@ -206,8 +207,7 @@ function mpcCeremonySigner(salt: Salt, walletClient: SaltWalletClient, accountId
     async signAgent(args) {
       const ceremony = await salt.signTypedData({ accountId, signer: walletClient, typedData: args as SaltTypedData });
       ceremony.on("presence", (event) => onPresence(event.joined, event.total));
-      const { signature } = await ceremony.wait();
-      return signatureFromEvm(signature);
+      return signatureFromEvm(signatureOrHeld(await ceremony.wait()));
     },
   };
 }
@@ -421,7 +421,7 @@ export async function hyperliquidGettingStartedFlow(salt: Salt, walletClient: Sa
     ceremony.on("presence", (event) => {
       ceremonySpinner.message(`Waiting for signers: ${event.joined}/${event.total} joined`);
     });
-    const { signature } = await ceremony.wait();
+    const signature = signatureOrHeld(await ceremony.wait());
     ceremonySpinner.message("Submitting approval to Hyperliquid");
     await submitApproveAgent({ agentAddress, agentName, nonce }, signatureFromEvm(signature));
     ceremonySpinner.stop("Agent approved");
@@ -539,6 +539,7 @@ export async function transferHyperEvmToSpot(
   });
   ceremony.on("stateChanged", (event) => onProgress(`${event.stage}...`));
   const { transaction } = await ceremony.wait();
+  if (isHeldForApproval(transaction)) throw new HeldForApprovalError("transaction", transaction.id, transaction.approval);
   return transaction.broadcastReceipt?.transactionHash;
 }
 
@@ -557,8 +558,7 @@ async function transferSpotToHyperEvm(
   const typedData = buildSendAssetTypedData(params);
   const ceremony = await salt.signTypedData({ accountId, signer: walletClient, typedData });
   ceremony.on("presence", (event) => onPresence(event.joined, event.total));
-  const { signature } = await ceremony.wait();
-  await submitSendAsset(params, signatureFromEvm(signature));
+  await submitSendAsset(params, signatureFromEvm(signatureOrHeld(await ceremony.wait())));
 }
 
 /** HyperCore Spot <-> Perps, via the signed `UsdClassTransfer` L1 action (master-account MPC ceremony — see the note above). */
@@ -574,8 +574,7 @@ export async function transferUsdClass(
   const typedData = buildUsdClassTransferTypedData(params);
   const ceremony = await salt.signTypedData({ accountId, signer: walletClient, typedData });
   ceremony.on("presence", (event) => onPresence(event.joined, event.total));
-  const { signature } = await ceremony.wait();
-  await submitUsdClassTransfer(params, signatureFromEvm(signature));
+  await submitUsdClassTransfer(params, signatureFromEvm(signatureOrHeld(await ceremony.wait())));
 }
 
 // --- Fund Trading: HyperEVM -> Spot -> (sell for USDC) -> Perps ----------------
@@ -1320,10 +1319,11 @@ export async function hyperliquidDepositFlow(salt: Salt, walletClient: SaltWalle
     ceremony.on("stateChanged", (e) => s2.message(`Depositing — ${e.stage}...`));
     ceremony.on("presence", (e) => s2.message(`Depositing — waiting for signers: ${e.joined}/${e.total} joined`));
     const { transaction } = await ceremony.wait();
+    if (isHeldForApproval(transaction)) throw new HeldForApprovalError("transaction", transaction.id, transaction.approval);
     hash = transaction.broadcastReceipt?.transactionHash;
     s2.stop("Deposit confirmed on Arbitrum");
   } catch (err) {
-    s2.stop("Deposit failed");
+    s2.stop(err instanceof HeldForApprovalError ? "Deposit held for approval" : "Deposit failed");
     reportError(err);
     return;
   }
