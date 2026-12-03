@@ -34,6 +34,7 @@ const MODE_LABEL: Record<FeeMode, { label: string; hint: string }> = {
   signer: { label: "The signer's own wallet", hint: "your signing wallet pays from its own USDC" },
   wallet: { label: "A separate sponsor wallet", hint: "another funded wallet pays" },
   account: { label: "An existing Salt account", hint: "the account pays, co-signed in an MPC ceremony" },
+  sender: { label: "The sending Salt account", hint: "each transaction's own account pays, co-signed in an MPC ceremony" },
   none: { label: "Nobody (no payer)", hint: "anything that costs a fee is refused" },
 };
 
@@ -158,6 +159,14 @@ export async function chooseFeePayerFlow(salt: Salt, walletClient: SaltWalletCli
     p.log.info("Each payment is an MPC signing ceremony on that account, co-signed by its Robo Guardians and you.");
   }
 
+  if (mode === "sender") {
+    p.log.info(
+      "Each transaction's fee is paid by the Salt account sending it: an MPC signing ceremony on that account, co-signed by its " +
+        "Robo Guardians and you, runs before the transaction's own. That account needs USDC on the chain it pays on. " +
+        "Creating an account has no sending account yet, so your signing wallet pays for that.",
+    );
+  }
+
   if (mode !== "none") {
     try {
       const q = await getQuote(salt, "createAccount");
@@ -165,7 +174,14 @@ export async function chooseFeePayerFlow(salt: Salt, walletClient: SaltWalletCli
         message: "Pay on which chain?",
         initialValue: current.chainId ?? "auto",
         options: [
-          { value: "auto", label: "Automatic", hint: "the payer's own chain if quoted, else the first" },
+          {
+            value: "auto",
+            label: "Automatic",
+            hint:
+              mode === "sender"
+                ? `the transaction's own chain if quoted, else ${chainName(network.shardRegistryChain.id)}`
+                : "the payer's own chain if quoted, else the first",
+          },
           ...q.accepts.map((o) => ({ value: o.chainId as number, label: chainName(o.chainId), hint: `chain ${o.chainId}` })),
         ],
       });
@@ -265,6 +281,9 @@ export async function viewFeePaymentsFlow(salt: Salt): Promise<void> {
 export async function presignBatchFlow(salt: Salt, walletClient: SaltWalletClient): Promise<void> {
   const cfg = getFeeConfig();
   if (cfg.mode === "none") return void p.log.warn('The payer is set to "Nobody". Choose who pays first, then pre-sign.');
+  if (cfg.mode === "sender") {
+    return void p.log.warn('The payer is "The sending Salt account", which changes with each transaction. Choose a specific Salt account to pre-sign for.');
+  }
   let quotes: Record<FeeOperation, Quote>;
   try {
     const [createAccount, submitTx] = await Promise.all([getQuote(salt, "createAccount"), getQuote(salt, "submitTx")]);

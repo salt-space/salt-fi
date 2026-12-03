@@ -14,6 +14,7 @@ import {
   quoteBestFee,
   UNISWAP_V3_BY_CHAIN,
 } from "../uniswap.js";
+import { spendableAfterFees } from "./fee-reserve.js";
 import { type PreflightTx, resolvePolicies, submitAndTrack } from "./tx-preflight.js";
 import { turbineSlowSwapFlow } from "./turbine.js";
 import type { SaltWalletClient } from "../wallet.js";
@@ -176,11 +177,15 @@ async function aggregatedSwapFlow(salt: Salt, walletClient: SaltWalletClient): P
   }
 
   // --- amount + slippage ---
+  // Leave behind the fees the account pays from this token, if it does: an approval, then the swap.
+  const maxSell = await spendableAfterFees(salt, walletClient, { account, chainId: Number(chainId), chainName, token: sellToken, balance: sellToken.balance, txs: 2, done: "swapped" });
+  if (maxSell === null) return;
   const fromAmount = await promptTokenAmount({
     verb: "swap",
     symbol: sellToken.symbol,
     decimals: sellToken.decimals,
-    maxRaw: sellToken.balance,
+    maxRaw: maxSell,
+    note: maxSell < sellToken.balance ? ", after leaving the fees" : "",
   });
   if (fromAmount === null) return;
   const amountInput = formatUnits(fromAmount, sellToken.decimals);
@@ -425,11 +430,15 @@ async function fastSwapFlow(salt: Salt, walletClient: SaltWalletClient): Promise
   }
 
   // --- amount + slippage ---
+  // Leave behind the fees the account pays from this token, if it does: an approval, then the swap.
+  const maxSell = await spendableAfterFees(salt, walletClient, { account, chainId: Number(chainId), chainName, token: sellToken, balance: sellToken.balance, txs: 2, done: "swapped" });
+  if (maxSell === null) return;
   const amountIn = await promptTokenAmount({
     verb: "swap",
     symbol: sellToken.symbol,
     decimals: sellToken.decimals,
-    maxRaw: sellToken.balance,
+    maxRaw: maxSell,
+    note: maxSell < sellToken.balance ? ", after leaving the fees" : "",
   });
   if (amountIn === null) return;
   const amountInput = formatUnits(amountIn, sellToken.decimals);

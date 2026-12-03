@@ -7,6 +7,7 @@ import { fetchTokenPricesUsd, getQuote, getStatus, type LifiQuote, LIFI_NATIVE_T
 import { pickOrganisation, promptTokenAmount, select } from "../prompts.js";
 import { fetchAccountTokens, formatBalanceHint } from "../token-balances.js";
 import { encodeApprove, ERC20_ABI, KNOWN_TOKENS_BY_CHAIN } from "../uniswap.js";
+import { spendableAfterFees } from "./fee-reserve.js";
 import { type PreflightTx, resolvePolicies, submitAndTrack } from "./tx-preflight.js";
 import type { SaltWalletClient } from "../wallet.js";
 
@@ -156,11 +157,23 @@ export async function bridgeFlow(salt: Salt, walletClient: SaltWalletClient): Pr
   const toIsNative = toTokenParam.toLowerCase() === LIFI_NATIVE_TOKEN.toLowerCase();
 
   // --- amount ---
+  // Leave behind the fees the account pays from this token, if it does: an approval, then the bridge.
+  const maxBridge = await spendableAfterFees(salt, walletClient, {
+    account,
+    chainId: Number(fromChainId),
+    chainName: fromChainName,
+    token: fromToken,
+    balance: fromToken.balance,
+    txs: 2,
+    done: "bridged",
+  });
+  if (maxBridge === null) return;
   const fromAmount = await promptTokenAmount({
     verb: "bridge",
     symbol: fromToken.symbol,
     decimals: fromToken.decimals,
-    maxRaw: fromToken.balance,
+    maxRaw: maxBridge,
+    note: maxBridge < fromToken.balance ? ", after leaving the fees" : "",
   });
   if (fromAmount === null) return;
   const amountInput = formatUnits(fromAmount, fromToken.decimals);

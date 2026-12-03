@@ -9,6 +9,7 @@ import { fetchTokenPricesUsd, tokenPriceKey } from "../lifi.js";
 import { pickOrganisation, promptTokenAmount, select } from "../prompts.js";
 import { fetchAccountTokens, formatBalanceHint } from "../token-balances.js";
 import type { SaltWalletClient } from "../wallet.js";
+import { spendableAfterFees } from "./fee-reserve.js";
 
 const ADDRESS_PATTERN = /^0x[0-9a-fA-F]{40}$/;
 const NATIVE_ADDRESS = "0x0000000000000000000000000000000000000000";
@@ -160,6 +161,12 @@ export async function sendTransactionFlow(salt: Salt, walletClient: SaltWalletCl
       gasSpinner.stop("Couldn't estimate gas (RPC too slow) — using full balance");
     }
   }
+  // When the account pays its own fee in this token on this chain, the fee settles first, so leave it
+  // behind: sending the whole balance would revert.
+  const afterFee = await spendableAfterFees(salt, walletClient, { account, chainId: Number(token.chainId), chainName, token, balance: maxSendable, done: "sent" });
+  if (afterFee === null) return;
+  const feeReserved = afterFee < maxSendable;
+  maxSendable = afterFee;
 
   const OTHER_ADDRESS = "__other" as const;
   const otherAccountsInOrg = accounts.filter((account) => account.id !== accountId && Boolean(account.evmAddress));
@@ -203,7 +210,7 @@ export async function sendTransactionFlow(salt: Salt, walletClient: SaltWalletCl
     symbol: token.symbol,
     decimals: token.decimals,
     maxRaw: maxSendable,
-    note: isNative ? ", after reserving estimated gas" : "",
+    note: isNative ? ", after reserving estimated gas" : feeReserved ? ", after leaving the fee" : "",
   });
   if (value === null) return;
   // Formatted amount for the confirm/result messages below (so "max" shows as the

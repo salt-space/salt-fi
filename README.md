@@ -426,6 +426,7 @@ or earlier the app never pays and the **Fees (x402)** menu doesn't appear.
 | `signer` | Your signing wallet (the `PRIVATE_KEY` wallet, or your Ledger), from its own USDC. **The default on testnet.** |
 | `wallet` | A separate sponsor wallet, so your signer never needs to hold funds. Put its private key in `SALT_FEE_PAYER_KEY` (or enter it in the menu, where it's kept in memory for that session only). |
 | `account` | One of your Salt accounts. Put its id in `SALT_FEE_ACCOUNT_ID` (or pick it in the menu). Each payment is an MPC signing ceremony on that account, co-signed by its Robo Guardians and you, so they need to be online. |
+| `sender` | The Salt account sending the transaction pays its own fee, in an MPC signing ceremony on that account like `account`, so each account pays for what it sends. It pays on the transaction's chain when Salt accepts payment there, unless `SALT_FEE_CHAIN` says otherwise. Creating an account has no sending account yet, so your signing wallet pays for that. |
 | `none` | Nobody: anything that costs a fee is refused. **The default on mainnet.** |
 
 **Mainnet never pays without asking.** Nothing picks a payer for you on
@@ -443,6 +444,15 @@ instead (another chain where that wallet has USDC, or another wallet that
 does). With a Ledger, each payment your signer makes, or co-signs for a Salt
 account, is one more confirmation on the device.
 
+When a Salt account pays (`account` or `sender`), the payment is a message the
+account signs, separate from the transaction's own ceremony. A **denied message
+proposers** policy doesn't block it: the account paying one of Salt's own fees
+is exempt. When the account sending a transaction pays its fee in the token it's
+spending, on the same chain, the fee is taken first, so **Send**, **Swap**,
+**Bridge** and the Hyperliquid deposit leave it behind and the most you can
+enter, or `max`, is the balance minus the fee. A swap or bridge can take two
+transactions (an approval, then the swap or bridge), so they leave two fees.
+
 The rest of the **Fees (x402)** menu:
 
 - **Show what Salt charges** — the fee for each action, on each chain Salt
@@ -455,6 +465,8 @@ The rest of the **Fees (x402)** menu:
   never used within two minutes of expiring. They're kept in
   `.fee-stash.testnet.json` or `.fee-stash.mainnet.json` (owner-only and
   gitignored). Anyone holding that file can spend them, so keep it private.
+  With `sender` the payer changes with each transaction, so there's no one
+  payer to pre-sign for; choose a specific Salt account (`account`) instead.
 - **View / clear the pre-signed stash** — what's signed and waiting, per payer;
   remove expired ones or clear them all.
 - **Check payer USDC balances** — what each wallet that could pay holds on each
@@ -465,10 +477,10 @@ All the settings, all optional (`.env.example` has them, commented out):
 
 | Variable | What it does |
 |---|---|
-| `SALT_FEE_PAYER` | Who pays: `signer`, `wallet`, `account` or `none` (above). |
+| `SALT_FEE_PAYER` | Who pays: `signer`, `wallet`, `account`, `sender` or `none` (above). |
 | `SALT_FEE_PAYER_KEY` | The sponsor wallet's private key, for `wallet`. |
 | `SALT_FEE_ACCOUNT_ID` | The paying Salt account's id, for `account`. |
-| `SALT_FEE_CHAIN` | The chain id to pay on, e.g. `84532` for Base Sepolia. Unset, the payer pays on its own chain when Salt accepts payment there. |
+| `SALT_FEE_CHAIN` | The chain id to pay on, e.g. `84532` for Base Sepolia. Unset, the payer pays on its own chain when Salt accepts payment there; with `sender`, on the transaction's chain when Salt accepts payment there, else on Arbitrum One (Arbitrum Sepolia on testnet). |
 | `SALT_FEE_MAX_USDC` | Refuse any single payment above this many USDC (default `25`). |
 | `SALT_FEE_PRESIGN` | `1` signs each payment up front (as **Toggle pre-signed payment**). |
 | `SALT_FEE_PREFLIGHT` | `0` skips the check that the payer holds the fee. |

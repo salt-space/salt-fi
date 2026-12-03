@@ -8,6 +8,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 
 type Fees = typeof import("../src/fees.js");
 type Stash = typeof import("../src/fee-stash.js");
+type Reserve = typeof import("../src/commands/fee-reserve.js");
 type SaltLike = Parameters<Fees["buildFee"]>[0];
 type Wallet = Parameters<Fees["buildFee"]>[1];
 type Params = Record<string, unknown>;
@@ -41,7 +42,8 @@ async function loadFor(saltEnv: "testnet" | "mainnet") {
   const env = await import("../src/env.js");
   const fees = await import("../src/fees.js");
   const stash = await import("../src/fee-stash.js");
-  return { env, fees, stash };
+  const reserve = await import("../src/commands/fee-reserve.js");
+  return { env, fees, stash, reserve };
 }
 
 /** Run `fn` with stdout captured (clack's log lines), and say what it printed (without colour codes) and how it ended. */
@@ -91,6 +93,7 @@ const walletOn = (chain: typeof arbitrumSepolia | typeof base) =>
 describe.each(["testnet", "mainnet"] as const)("fees (%s)", (saltEnv) => {
   let fees: Fees;
   let stash: Stash;
+  let reserve: Reserve;
   let realFunds: boolean;
   const stashPath = path.join(os.tmpdir(), `salt-fi-fee-stash-${process.pid}-${saltEnv}.json`);
   const wallet = walletOn(arbitrumSepolia);
@@ -144,6 +147,7 @@ describe.each(["testnet", "mainnet"] as const)("fees (%s)", (saltEnv) => {
     const loaded = await loadFor(saltEnv);
     fees = loaded.fees;
     stash = loaded.stash;
+    reserve = loaded.reserve;
     realFunds = loaded.env.network.realFunds;
     process.env.SALT_FEE_STASH_FILE = stashPath;
   });
@@ -181,6 +185,11 @@ describe.each(["testnet", "mainnet"] as const)("fees (%s)", (saltEnv) => {
         SALT_FEE_PREFLIGHT: "false",
       });
       expect(fees.feeConfigFromEnv()).toMatchObject({ mode: "wallet", sponsorKey, chainId: 84532, maxUsdc: 5, presign: true, useStash: false, preflight: false });
+    });
+
+    it('accepts "sender", the sending Salt account paying its own fee', () => {
+      process.env.SALT_FEE_PAYER = "Sender";
+      expect(fees.feeConfigFromEnv().mode).toBe("sender");
     });
 
     it("rejects values it can't use", () => {
@@ -347,6 +356,187 @@ describe.each(["testnet", "mainnet"] as const)("fees (%s)", (saltEnv) => {
       const who = 'Salt account "Treasury" (0x333333…1234) via an MPC ceremony on that account';
       const { out } = await capture(() => fees.guardPayment(terms(421614, "100000"), fees.getFeeConfig(), false, who));
       expect(out).toMatch(/Fee: 0\.1 USDC on Arbitrum Sepolia → 0x222222…0402, paid by Salt account "Treasury"/);
+    });
+  });
+
+  describe("the sending Salt account paying (sender)", () => {
+    // Two accounts that can pay: "Treasury" and "Ops". The payer accountAsPayer returns is on the chain it was asked for.
+    const opsAcct = { address: "0x4444444444444444444444444444444444445678" };
+    const addressOf = (accountId: string) => (accountId === "acct2" ? opsAcct : payerAcct);
+    const senderSalt = (extra: object = {}) =>
+      feeSalt({
+        getOrganisations: async () => [{ id: "org1" }],
+        getAccounts: async () => [
+          { id: "acct1", name: "Treasury", evmAddress: payerAcct.address },
+          { id: "acct2", name: "Ops", evmAddress: opsAcct.address },
+        ],
+        accountAsPayer: async (a: { accountId: string; chainId?: number }) => ({
+          account: addressOf(a.accountId),
+          chain: { id: a.chainId },
+          signTypedData: async () => "0xsig",
+        }),
+        ...extra,
+      });
+    const senderCfg = () => ({ ...fees.getFeeConfig(), mode: "sender" as const });
+    const submitQuote = () => quoteFor({ for: "submitTx" });
+    const payerOf = (params: Params) => params.payer as { account: { address: string }; chain?: { id: number } };
+    const usdc = { address: "0xASSET", symbol: "USDC", decimals: 6 };
+
+    beforeEach(() => void fees.setFeeConfig({ mode: "sender" }));
+
+    it("leaves every other payer as it is", async () => {
+      const cfg = { ...fees.getFeeConfig(), mode: "signer" as const };
+      expect(await fees.resolveSender(cfg, "submitTx", { accountId: "acct1", chainId: 84532 }, submitQuote)).toBe(cfg);
+    });
+
+    it("has the signer pay for account creation (and a call with no account), as there's no sending account", async () => {
+      expect((await fees.resolveSender(senderCfg(), "createAccount", { name: "x" }, submitQuote)).mode).toBe("signer");
+      expect((await fees.resolveSender(senderCfg(), "submitTx", { chainId: 84532 }, submitQuote)).mode).toBe("signer");
+    });
+
+    it("has a transaction paid by its own account, on the transaction's chain when Salt quotes it", async () => {
+      expect(await fees.resolveSender(senderCfg(), "submitTx", { accountId: "acct1", chainId: 84532 }, submitQuote)).toMatchObject({
+        mode: "account",
+        accountId: "acct1",
+        chainId: 84532,
+      });
+    });
+
+    it("falls back to the default fee chain on an unquoted transaction chain or an unreadable quote; a chosen fee chain wins", async () => {
+      expect((await fees.resolveSender(senderCfg(), "submitTx", { accountId: "acct1", chainId: 1 }, submitQuote)).chainId).toBeUndefined();
+      const down = async () => Promise.reject(new Error("down"));
+      expect((await fees.resolveSender(senderCfg(), "submitTx", { accountId: "acct1", chainId: 84532 }, down)).chainId).toBeUndefined();
+      const chosen = { ...senderCfg(), chainId: 421614 };
+      expect((await fees.resolveSender(chosen, "submitTx", { accountId: "acct1", chainId: 84532 }, submitQuote)).chainId).toBe(421614);
+    });
+
+    it("makes each submitTx's own account the payer, through installFees, keeping the call's params", async () => {
+      const { salt, calls } = senderSalt();
+      fees.installFees(asSalt(salt), wallet);
+      await capture(() => salt.submitTx({ accountId: "acct2", chainId: 84532, x: 1 }));
+      await capture(() => salt.submitTx({ accountId: "acct1", chainId: 421614 }));
+      expect(payerOf(calls[0]).account.address).toBe(opsAcct.address);
+      expect(payerOf(calls[0]).chain?.id).toBe(84532);
+      expect(calls[0]).toMatchObject({ accountId: "acct2", chainId: 84532, x: 1 });
+      expect(payerOf(calls[1]).account.address).toBe(payerAcct.address);
+      expect(payerOf(calls[1]).chain?.id).toBe(421614);
+    });
+
+    it("pre-signs on the transaction's chain", async () => {
+      const { salt, calls } = senderSalt();
+      fees.installFees(asSalt(salt), wallet);
+      fees.setFeeConfig({ presign: true });
+      await capture(() => salt.submitTx({ accountId: "acct2", chainId: 84532 }));
+      expect(calls[0].payment).toMatchObject({ signedFor: 84532 });
+    });
+
+    it('names the sending account on the "Fee:" line', async () => {
+      const { result } = await capture(() => fees.buildFee(asSalt(senderSalt().salt), wallet, "submitTx", { accountId: "acct2", chainId: 84532 }));
+      const pay = result.onPaymentRequired as (t: ReturnType<typeof terms>) => Promise<void>;
+      const { out } = await capture(() => pay(terms(84532, "100000")));
+      expect(out).toMatch(/Fee: 0\.1 USDC on Base Sepolia → 0x222222…0402, paid by Salt account "Ops" \(0x444444…5678\) via an MPC ceremony on that account/);
+    });
+
+    it("has createAccount paid by the signer's own wallet, and says why", async () => {
+      const { salt, calls } = senderSalt();
+      fees.installFees(asSalt(salt), wallet);
+      await capture(() => salt.createAccount({ name: "new" }));
+      expect(calls[0].payer).toBe(wallet);
+      const pay = calls[0].onPaymentRequired as (t: ReturnType<typeof terms>) => Promise<void>;
+      const { out } = await capture(() => pay(terms(421614)));
+      expect(out).toMatch(/paid by the signer 0x[0-9a-fA-F]+….* \(own wallet\), as account creation has no sending account to pay from/);
+    });
+
+    it("checks the sending account holds the fee, before any MPC ceremony", async () => {
+      fees.setBalanceReader(async (_cid, _asset, owner) => (owner === opsAcct.address ? 0n : 10n ** 12n));
+      const err = await thrown(() => fees.buildFee(asSalt(senderSalt().salt), wallet, "submitTx", { accountId: "acct2", chainId: 84532 }));
+      expect(err).toBeInstanceOf(fees.FeePreflightError);
+      expect(err.message).toMatch(/Fee payer Salt account "Ops" \(0x444444…5678\) via an MPC ceremony on that account holds 0 USDC on Base Sepolia/);
+    });
+
+    it("refuses to pre-sign a batch, as the payer changes with each transaction", async () => {
+      const err = await thrown(() => fees.signBatch(asSalt(senderSalt().salt), wallet, "submitTx", 2, { interactive: false }));
+      expect(err.message).toMatch(/changes with each transaction/);
+      expect(stash.stashList()).toHaveLength(0);
+    });
+
+    it("spends a voucher that account signed in advance, only when that account sends on that chain", async () => {
+      fees.setFeeConfig({ mode: "account", accountId: "acct1", chainId: 84532 });
+      await capture(() => fees.signBatch(asSalt(senderSalt().salt), wallet, "submitTx", 1, { interactive: false }));
+      fees.setFeeConfig({ mode: "sender", chainId: undefined });
+      const spend = async (params: Params) => (await capture(() => fees.buildFee(asSalt(senderSalt().salt), wallet, "submitTx", params))).result;
+      expect((await spend({ accountId: "acct2", chainId: 84532 })).payment).toBeUndefined();
+      expect((await spend({ accountId: "acct1", chainId: 421614 })).payment).toBeUndefined();
+      expect((await spend({ accountId: "acct1", chainId: 84532 })).payment).toMatchObject({ signedFor: 84532 });
+      expect(stash.stashList()).toHaveLength(0);
+    });
+
+    describe("what a transfer must leave behind", () => {
+      const fee = (tx: { accountId?: string; chainId: number; token?: string }, salt: object = senderSalt().salt) =>
+        fees.feeFromSender(asSalt(salt), wallet, { accountId: "acct1", token: "0xASSET", ...tx });
+
+      it("holds back the fee when the account sends the fee token on a quoted chain (matched case-insensitively)", async () => {
+        expect(await fee({ chainId: 84532 })).toBe(100_000n);
+        expect(await fee({ chainId: 421614 })).toBe(100_000n);
+      });
+
+      it("holds back nothing for another token, an unquoted chain, or a fee paid on another chosen chain", async () => {
+        expect(await fee({ chainId: 84532, token: "0xother" })).toBe(0n);
+        expect(await fee({ chainId: 1 })).toBe(0n);
+        fees.setFeeConfig({ chainId: 421614 });
+        expect(await fee({ chainId: 84532 })).toBe(0n);
+      });
+
+      it("in account mode, holds back only when the paying account is the sender, on the fee chain (default: the signer's)", async () => {
+        fees.setFeeConfig({ mode: "account", accountId: "acct1", chainId: undefined });
+        expect(await fee({ chainId: 421614 })).toBe(100_000n);
+        expect(await fee({ chainId: 84532 })).toBe(0n);
+        expect(await fee({ chainId: 421614, accountId: "acct2" })).toBe(0n);
+      });
+
+      it("holds back nothing when someone else pays, or on a salt-sdk without fees", async () => {
+        fees.setFeeConfig({ mode: "signer" });
+        expect(await fee({ chainId: 421614 })).toBe(0n);
+        fees.setFeeConfig({ mode: "sender" });
+        expect(await fee({ chainId: 421614 }, {})).toBe(0n);
+      });
+
+      const spendable = (balance: bigint, txs = 1, salt: object = senderSalt().salt) =>
+        reserve.spendableAfterFees(asSalt(salt), wallet, {
+          account: { id: "acct1", name: "Treasury" },
+          chainId: 84532,
+          chainName: "Base Sepolia",
+          token: usdc,
+          balance,
+          txs,
+          done: "sent",
+        });
+
+      it("offers the balance less the fee, and says why", async () => {
+        const { out, result } = await capture(() => spendable(1_000_000n));
+        expect(result).toBe(900_000n);
+        expect(out).toMatch(/"Treasury" pays the 0\.1 USDC fee for each transaction from this USDC on Base Sepolia, before the transaction runs, so up to 0\.9 USDC can be sent/);
+      });
+
+      it("leaves a fee per transaction when a flow can take two (an approval first)", async () => {
+        const { out, result } = await capture(() => spendable(1_000_000n, 2));
+        expect(result).toBe(800_000n);
+        expect(out).toMatch(/this can take 2 transactions \(an approval first\), so up to 0\.8 USDC/);
+      });
+
+      it("stops, before anything is signed, when the fees leave nothing", async () => {
+        const { out, result } = await capture(() => spendable(200_000n, 2));
+        expect(result).toBeNull();
+        expect(out).toMatch(/leaves nothing to spend\. Nothing was signed or paid/);
+      });
+
+      it("leaves the balance alone, quietly, when someone else pays or the quote can't be read", async () => {
+        fees.setFeeConfig({ mode: "signer" });
+        expect(await capture(() => spendable(1_000_000n))).toEqual({ out: "", result: 1_000_000n });
+        fees.setFeeConfig({ mode: "sender" });
+        const down = senderSalt({ getFeeTerms: async () => Promise.reject(new Error("down")) }).salt;
+        expect(await capture(() => spendable(1_000_000n, 1, down))).toEqual({ out: "", result: 1_000_000n });
+      });
     });
   });
 

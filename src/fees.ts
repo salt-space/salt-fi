@@ -19,6 +19,8 @@ import type { SaltWalletClient } from "./wallet.js";
  *   signer   your signing wallet pays from its own USDC                 (the default on testnet)
  *   wallet   a separate sponsor wallet pays                             (SALT_FEE_PAYER_KEY)
  *   account  one of your Salt accounts pays, co-signed in an MPC ceremony (SALT_FEE_ACCOUNT_ID)
+ *   sender   the Salt account sending each transaction pays its own fee, co-signed in an MPC
+ *            ceremony on that account; account creation has no sending account, so the signer pays
  *   none     nobody pays, so a call that costs a fee is refused          (the default where funds are real)
  *
  * `presign` (SALT_FEE_PRESIGN=1) signs the payment up front with getFeeTerms + signPayment, so the
@@ -34,8 +36,8 @@ import type { SaltWalletClient } from "./wallet.js";
  */
 
 export type FeeOperation = "createAccount" | "submitTx";
-export type FeeMode = "signer" | "wallet" | "account" | "none";
-export const FEE_MODES: FeeMode[] = ["signer", "wallet", "account", "none"];
+export type FeeMode = "signer" | "wallet" | "account" | "sender" | "none";
+export const FEE_MODES: FeeMode[] = ["signer", "wallet", "account", "sender", "none"];
 
 export interface FeeConfig {
   mode: FeeMode;
@@ -360,19 +362,72 @@ function noQuoteForPayer(q: QuoteLike, payerChain: number | undefined): Error {
   return new Error(`Can't pre-sign: the payer is on ${chainName(payerChain)} but the backend quotes ${quoted}. Set SALT_FEE_CHAIN to one of them.`);
 }
 
-/** Extra params to spread into a createAccount / submitTx call so it can pay its fee. `{}` = leave the call alone. */
-export async function buildFee(salt: Salt, walletClient: SaltWalletClient, op: FeeOperation): Promise<Record<string, unknown>> {
-  if (!supportsFees(salt)) return {};
-  const cfg = getFeeConfig();
-  if (cfg.mode === "none") return {};
+/**
+ * `sender` for one call: a transaction is paid by the Salt account submitting it (an `account` payer
+ * for the call's `accountId`), on the transaction's own chain when Salt accepts payment there and no
+ * fee chain is set, since that's where the account is likely to hold USDC. Account creation has no
+ * account to pay from yet, so the signer pays for it. Every other mode is returned as it is.
+ */
+export async function resolveSender(
+  cfg: FeeConfig,
+  op: FeeOperation,
+  params: Record<string, unknown> | undefined,
+  quote: () => Promise<QuoteLike>,
+): Promise<FeeConfig> {
+  if (cfg.mode !== "sender") return cfg;
+  const accountId = typeof params?.accountId === "string" ? params.accountId : undefined;
+  if (op !== "submitTx" || !accountId) return { ...cfg, mode: "signer" };
+  let chainId = cfg.chainId;
+  const txChain = Number(params?.chainId);
+  if (chainId === undefined && Number.isInteger(txChain)) {
+    const quoted = await quote()
+      .then((q) => q.accepts.some((o) => o.chainId === txChain))
+      .catch(() => false);
+    if (quoted) chainId = txChain;
+  }
+  return { ...cfg, mode: "account", accountId, chainId };
+}
 
-  const payer = await payerFor(salt, walletClient, cfg);
-  const who = await describePayer(salt, walletClient, cfg);
-  const onPaymentRequired = (terms: FeeTermsLike) => guardPayment(terms, cfg, Boolean(process.stdin.isTTY), who);
+/**
+ * How much of `token` this transaction's fee takes from the sending account itself, on the
+ * transaction's chain: the fee when the payer is that account (`sender`, or `account` naming it), the
+ * fee is paid on the transaction's chain and it's quoted in that token; 0n otherwise. The fee settles
+ * before the transaction, so a transfer has to leave it behind or it reverts for want of balance.
+ */
+export async function feeFromSender(salt: Salt, walletClient: SaltWalletClient, tx: { accountId: string; chainId: number; token: string }): Promise<bigint> {
+  if (!supportsFees(salt)) return 0n;
+  const s = salt as unknown as FeeApi;
+  let quote: QuoteLike | undefined;
+  const getQuote = async () => (quote ??= await s.getFeeTerms({ for: "submitTx" }));
+  const cfg = await resolveSender(getFeeConfig(), "submitTx", { accountId: tx.accountId, chainId: tx.chainId }, getQuote);
+  if (cfg.mode !== "account" || cfg.accountId !== tx.accountId) return 0n;
+  // The chain payerFor gives an account payer: the chosen fee chain, else the signer's chain.
+  const feeChain = cfg.chainId ?? walletClient.chain?.id ?? network.shardRegistryChain.id;
+  if (feeChain !== tx.chainId) return 0n;
+  const option = await getQuote()
+    .then((q) => q.accepts.find((o) => o.chainId === feeChain))
+    .catch(() => undefined);
+  return option && option.asset.toLowerCase() === tx.token.toLowerCase() ? BigInt(option.amount) : 0n;
+}
+
+/**
+ * Extra params to spread into a createAccount / submitTx call so it can pay its fee. `{}` = leave the
+ * call alone. `params` are the call's own params, which say who the sender is in `sender` mode.
+ */
+export async function buildFee(salt: Salt, walletClient: SaltWalletClient, op: FeeOperation, params?: Record<string, unknown>): Promise<Record<string, unknown>> {
+  if (!supportsFees(salt)) return {};
+  const configured = getFeeConfig();
+  if (configured.mode === "none") return {};
 
   const s = salt as unknown as FeeApi;
   let quote: QuoteLike | undefined;
   const getQuote = async () => (quote ??= await s.getFeeTerms({ for: op }));
+
+  const cfg = await resolveSender(configured, op, params, getQuote);
+  const payer = await payerFor(salt, walletClient, cfg);
+  let who = await describePayer(salt, walletClient, cfg);
+  if (configured.mode === "sender" && op === "createAccount") who += ", as account creation has no sending account to pay from";
+  const onPaymentRequired = (terms: FeeTermsLike) => guardPayment(terms, cfg, Boolean(process.stdin.isTTY), who);
 
   // Stop before any ceremony or payment if the payer can't cover the fee. This applies to a stashed
   // voucher too: it only settles if the payer still holds the fee when it is spent.
@@ -429,6 +484,9 @@ export async function signBatch(
   if (!supportsFees(salt)) throw new Error("This salt-sdk has no fee API, so there is nothing to pre-sign.");
   const cfg = getFeeConfig();
   if (cfg.mode === "none") throw new Error('The payer is set to "Nobody", so there is nobody to sign. Choose who pays first.');
+  if (cfg.mode === "sender") {
+    throw new Error('The payer is "The sending Salt account", which changes with each transaction, so there is no one payer to pre-sign for. Choose a specific Salt account first.');
+  }
   if (!Number.isInteger(count) || count < 1) throw new Error("Batch size must be a whole number of at least 1.");
 
   const payer = await payerFor(salt, walletClient, cfg);
@@ -484,7 +542,7 @@ export function installFees<T extends Salt>(salt: T, walletClient: SaltWalletCli
     const original = (s[op] as (params: unknown) => Promise<unknown>).bind(salt);
     s[op] = async (params: Record<string, unknown>) => {
       if (params?.payer || params?.payment) return original(params);
-      return original({ ...params, ...(await buildFee(salt, walletClient, op)) });
+      return original({ ...params, ...(await buildFee(salt, walletClient, op, params)) });
     };
   }
   return salt;
