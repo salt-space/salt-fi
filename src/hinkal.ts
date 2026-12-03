@@ -4,6 +4,7 @@ import { sha256 } from "@noble/hashes/sha2";
 import { bytesToHex, randomBytes, utf8ToBytes } from "@noble/hashes/utils";
 import type { Salt } from "salt-sdk";
 import { getAddress, verifyMessage, type Address, type Hex } from "viem";
+import { signatureOrHeld } from "./approvals.js";
 import { toHexSig } from "./wallet.js";
 import type { SaltWalletClient } from "./wallet.js";
 
@@ -283,8 +284,7 @@ export async function createSession(params: {
   });
   ceremony.on("stateChanged", (event) => params.onProgress?.(`${event.stage}...`));
   ceremony.on("presence", (event) => params.onProgress?.(`waiting for signers: ${event.joined}/${event.total} joined`));
-  const { signature: raw } = (await ceremony.wait()) as { signature: unknown };
-  const signature = toHexSig(raw);
+  const signature = toHexSig(signatureOrHeld(await ceremony.wait()));
 
   if (!(await verifyMessage({ address, message, signature }))) {
     throw new Error("Session signature does not recover to the account address — wrong account?");

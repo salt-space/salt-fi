@@ -2,6 +2,7 @@ import * as p from "@clack/prompts";
 import type { Salt } from "salt-sdk";
 import { buildTransferTransaction, TransferType } from "salt-sdk";
 import { createPublicClient, formatUnits, http } from "viem";
+import { heldTransactionNote, isHeldForApproval } from "../approvals.js";
 import { CHAIN_BY_ID, CHAIN_NAME_BY_ID, explorerTxUrl, rpcUrl, SEND_NETWORK_IDS } from "../chains.js";
 import { reportError, txHashFromError } from "../errors.js";
 import { feeCeremonyNote } from "../fees.js";
@@ -246,6 +247,11 @@ export async function sendTransactionFlow(salt: Salt, walletClient: SaltWalletCl
     });
 
     const { transaction } = await ceremony.wait();
+    if (isHeldForApproval(transaction)) {
+      s2.stop("Held for approval");
+      p.log.warn(heldTransactionNote(transaction));
+      return;
+    }
     s2.stop("Transaction complete");
     p.log.success(
       `Sent ${amountInput} ${token.symbol} on ${chainName}\n` +

@@ -1,6 +1,7 @@
 import * as p from "@clack/prompts";
 import type { Salt } from "salt-sdk";
 import { verifyMessage } from "viem";
+import { HeldForApprovalError, signatureOrHeld } from "../approvals.js";
 import { reportError } from "../errors.js";
 import { pickOrganisation, select } from "../prompts.js";
 import { toHexSig, type SaltWalletClient } from "../wallet.js";
@@ -49,8 +50,7 @@ export async function signMessageFlow(salt: Salt, walletClient: SaltWalletClient
   s.start("Signing — MPC ceremony (your Robo Guardians co-sign)");
   try {
     const ceremony = await salt.signPersonalMessage({ accountId: account.id, signer: walletClient, message });
-    const result = (await ceremony.wait()) as { signature: unknown };
-    const signature = toHexSig(result.signature);
+    const signature = toHexSig(signatureOrHeld(await ceremony.wait()));
     // Prove it's a real account signature: it must recover to the account's own address.
     const verified = await verifyMessage({ address: account.evmAddress as `0x${string}`, message, signature });
     s.stop("Message signed");
@@ -62,6 +62,11 @@ export async function signMessageFlow(salt: Salt, walletClient: SaltWalletClient
       "personal_sign (EIP-191)",
     );
   } catch (err) {
+    if (err instanceof HeldForApprovalError) {
+      s.stop("Held for approval");
+      p.log.warn(err.message);
+      return;
+    }
     s.stop("Signing failed");
     reportError(err);
   }

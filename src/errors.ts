@@ -1,6 +1,7 @@
 import * as p from "@clack/prompts";
 import {
   ApiError,
+  ApprovalError,
   BroadcastRejectedError,
   InsufficientFunds,
   InsufficientPermissions,
@@ -18,6 +19,7 @@ import {
   TransactionRevertedError,
   ValidationError,
 } from "salt-sdk";
+import { APPROVAL_ERROR_HINT } from "./approvals.js";
 import { CHAIN_NAME_BY_ID } from "./chains.js";
 import { MESSAGE_POLICY_TYPES, POLICY_TYPE_LABEL } from "./policies.js";
 
@@ -101,6 +103,11 @@ export function formatSaltError(err: unknown): string {
       );
     }
     return `Blocked by this account's policies: ${types.map((type) => POLICY_TYPE_LABEL[type] ?? type).join(", ")}. An owner can change them under Policies → "Manage policies".`;
+  }
+  if (err instanceof ApprovalError) {
+    // salt-sdk 0.0.46: a proposal needing an approver who can no longer approve, or (from
+    // resumeApprovedTx / resumeApprovedMessage) one that isn't approved.
+    return `${err.message}\n${APPROVAL_ERROR_HINT[err.reason] ?? ""}`.trimEnd();
   }
   if (err instanceof BroadcastRejectedError) {
     return `${err.message}\nThe transaction wasn't accepted. Submitting it again is safe: it reuses the same nonce, so at most one can execute.`;

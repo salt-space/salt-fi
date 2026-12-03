@@ -21,7 +21,6 @@ import {
 import { pickOrganisation, select } from "../prompts.js";
 import type { SaltWalletClient } from "../wallet.js";
 
-type CreatableType = Exclude<PolicyType, "nominated_approvers">;
 type RecipientEntry = { address: string; nickname?: string };
 /** A pickable signer for a denied-proposers policy: the account's human co-signers. */
 type ProposerOption = { address: string; label: string; hint?: string };
@@ -252,7 +251,7 @@ async function buildRestrictions(
 
 /** Build the full params object for a given policy type: object, CANCEL, or GO_BACK. */
 async function buildParams(
-  type: CreatableType,
+  type: PolicyType,
   proposerOptions: ProposerOption[] = [],
 ): Promise<Record<string, unknown> | typeof CANCEL | typeof GO_BACK> {
   // Denied (message) proposers are always the account's own co-signers, so offer
@@ -285,7 +284,7 @@ export async function addPolicy(
 ): Promise<void> {
   // Step through type -> chain -> params, letting the user back up a step
   // (or return to the actions menu) at each select rather than only Esc.
-  let type: CreatableType | undefined;
+  let type: PolicyType | undefined;
   let chain: string | undefined;
   let params: Record<string, unknown> | undefined;
   // Loaded lazily the first time a denied-proposers policy is being built.
@@ -298,7 +297,7 @@ export async function addPolicy(
         options: CREATABLE_POLICY_TYPES.map((t) => ({ value: t.value as string, label: t.label, hint: t.hint })),
       });
       if (p.isCancel(choice)) return;
-      type = choice as CreatableType;
+      type = choice as PolicyType;
     }
 
     // A message has no chain, so Salt takes message policies only on every chain.

@@ -1,6 +1,7 @@
 import * as p from "@clack/prompts";
 import type { Policy, Salt } from "salt-sdk";
 import { type Address, type PublicClient } from "viem";
+import { HeldForApprovalError, isHeldForApproval } from "../approvals.js";
 import { formatSaltError, txHashFromError } from "../errors.js";
 import { chainLabel, policyCheckGasFields, POLICY_TYPE_LABEL } from "../policies.js";
 import type { SaltWalletClient } from "../wallet.js";
@@ -34,7 +35,9 @@ export interface SubmitParams {
  * Run a `submitTx` ceremony to completion with spinner progress, returning the
  * broadcast tx hash. Recovers from a local receipt-wait timeout by re-checking
  * the chain directly (the ceremony itself already broadcast). Re-throws on
- * genuine failure.
+ * genuine failure, and throws `HeldForApprovalError` if a policy held the
+ * transaction for approval: the multi-step flows that call this (approve, then
+ * swap) can't carry on without it.
  */
 export async function submitAndTrack(salt: Salt, params: SubmitParams, label: string): Promise<string | undefined> {
   const s = p.spinner();
@@ -48,9 +51,14 @@ export async function submitAndTrack(salt: Salt, params: SubmitParams, label: st
       s.message(`${label} — waiting for signers: ${event.joined}/${event.total} joined`);
     });
     const { transaction } = await ceremony.wait();
+    if (isHeldForApproval(transaction)) throw new HeldForApprovalError("transaction", transaction.id, transaction.approval);
     s.stop(`${label} — complete`);
     return transaction.broadcastReceipt?.transactionHash;
   } catch (err) {
+    if (err instanceof HeldForApprovalError) {
+      s.stop(`${label} — held for approval`);
+      throw err;
+    }
     // The ceremony broadcasts before it confirms, so an error here is usually a
     // receipt-lookup problem (slow / flaky / archive-gated RPC), not a failed tx.
     // If we can recover the broadcast hash the tx is already on-chain — return it
@@ -84,8 +92,9 @@ export interface PreflightTx {
 /**
  * Outcome of the policy pre-check:
  * - `clear`   — no breach (or an owner fixed the whitelist); ask the normal confirm.
- * - `proceed` — breach, but the user opted to submit anyway (already an explicit
- *               go-ahead, so skip the redundant confirm).
+ * - `proceed` — breach, or a gate that will hold it for approval, but the user
+ *               opted to submit anyway (already an explicit go-ahead, so skip the
+ *               redundant confirm).
  * - `abort`   — cancelled; don't submit.
  */
 export type PolicyDecision = "clear" | "proceed" | "abort";
@@ -158,20 +167,30 @@ export async function resolvePolicies(
     return "clear";
   }
 
-  // Surface every policy that applies to this operation, with a pass/fail mark.
+  // Surface every policy that applies to this operation, with a pass/fail mark. From salt-sdk
+  // 0.0.46 a policy with an approval is a gate: one this triggers holds it for approval (⏸)
+  // rather than rejecting it. `?? []` in case the API predates approvals.
   const rejectedIds = new Set(results.flatMap((r) => r.check.rejectedPolicies.map((pol) => pol.id)));
+  const awaitingIds = new Set(results.flatMap((r) => (r.check.awaitingApprovalPolicies ?? []).map((pol) => pol.id)));
+  const mark = (pol: Policy) => (rejectedIds.has(pol.id) ? "✗" : awaitingIds.has(pol.id) ? "⏸" : "✓");
   const applicable = dedupeById(results.flatMap((r) => r.check.networkPolicies));
   if (applicable.length > 0) {
     p.note(
-      applicable
-        .map((pol) => `${rejectedIds.has(pol.id) ? "✗" : "✓"} ${POLICY_TYPE_LABEL[pol.type] ?? pol.type} · ${chainLabel(pol.chain)}`)
-        .join("\n"),
+      applicable.map((pol) => `${mark(pol)} ${POLICY_TYPE_LABEL[pol.type] ?? pol.type} · ${chainLabel(pol.chain)}`).join("\n"),
       `Account policies that apply to this ${operation}`,
     );
   }
 
   const rejected = dedupeById(results.flatMap((r) => r.check.rejectedPolicies));
-  if (rejected.length === 0) return "clear";
+  if (rejected.length === 0) {
+    if (awaitingIds.size === 0) return "clear";
+    p.log.warn(
+      `A policy on this account (⏸) needs this ${operation} approved first, so Salt will hold it for approval instead of sending it. ` +
+        "This app can't sign it once it's approved.",
+    );
+    const go = await p.confirm({ message: `Propose the ${operation} anyway?`, initialValue: false });
+    return !p.isCancel(go) && go === true ? "proceed" : "abort";
+  }
 
   // Blockers other than the whitelist can't be auto-resolved here.
   const nonWhitelist = rejected.filter((pol) => pol.type !== "allowed_recipients");

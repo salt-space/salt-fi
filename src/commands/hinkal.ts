@@ -329,8 +329,8 @@ async function actualRelayFee(ctx: HinkalContext, txHash: string, feeToken: Addr
  *                                 param 4. The engine addresses top-level params only,
  *                                 with scalar operators — there is no way to reach
  *                                 `circomData.amountChanges[0]`
- *   nominated_approvers           would be the right control, but the SDK states it is
- *                                 not implemented and refuses to create one
+ *   an approval (a gate)          can't help either: it holds what a policy above would
+ *                                 have caught, and none of them catch this
  *
  * So per-transaction caps are enforceable for native shielding and NOT for tokens —
  * the wrong way round, since stablecoins are the main reason to shield. Don't assume
