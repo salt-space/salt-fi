@@ -8,10 +8,10 @@ import { feeCeremonyNote } from "../fees.js";
 import { fetchTokenPricesUsd, tokenPriceKey } from "../lifi.js";
 import { pickOrganisation, promptTokenAmount, select } from "../prompts.js";
 import { fetchAccountTokens, formatBalanceHint } from "../token-balances.js";
+import { pickRecipient } from "./recipient.js";
 import type { SaltWalletClient } from "../wallet.js";
 import { spendableAfterFees } from "./fee-reserve.js";
 
-const ADDRESS_PATTERN = /^0x[0-9a-fA-F]{40}$/;
 const NATIVE_ADDRESS = "0x0000000000000000000000000000000000000000";
 
 // Native currency is always shown; beyond that, only these well-known
@@ -168,42 +168,10 @@ export async function sendTransactionFlow(salt: Salt, walletClient: SaltWalletCl
   const feeReserved = afterFee < maxSendable;
   maxSendable = afterFee;
 
-  const OTHER_ADDRESS = "__other" as const;
-  const otherAccountsInOrg = accounts.filter((account) => account.id !== accountId && Boolean(account.evmAddress));
-
-  let to: string | undefined;
-  let recipientLabel: string | undefined;
-
-  if (otherAccountsInOrg.length > 0) {
-    const recipientChoice = await select({
-      message: "Recipient",
-      options: [
-        ...otherAccountsInOrg.map((account) => ({
-          value: account.id,
-          label: account.name,
-          hint: account.evmAddress,
-        })),
-        { value: OTHER_ADDRESS, label: "Other address (enter manually)" },
-      ],
-    });
-    if (p.isCancel(recipientChoice)) return;
-    if (recipientChoice !== OTHER_ADDRESS) {
-      const recipientAccount = otherAccountsInOrg.find((account) => account.id === recipientChoice);
-      to = recipientAccount?.evmAddress;
-      recipientLabel = `${recipientAccount?.name} (${to})`;
-    }
-  }
-
-  if (to === undefined) {
-    const manualTo = await p.text({
-      message: "Recipient address",
-      placeholder: "0x1234567890123456789012345678901234567890",
-      validate: (value) => (!value || !ADDRESS_PATTERN.test(value) ? "Enter a valid 0x-prefixed address" : undefined),
-    });
-    if (p.isCancel(manualTo)) return;
-    to = manualTo;
-    recipientLabel = to;
-  }
+  // The account's whitelist on this chain first, then the org's other accounts, or an address typed in.
+  const recipient = await pickRecipient(salt, { organisationId, account, accounts, chainId: token.chainId, chainName });
+  if (!recipient) return;
+  const { to, label: recipientLabel } = recipient;
 
   const value = await promptTokenAmount({
     verb: "send",
