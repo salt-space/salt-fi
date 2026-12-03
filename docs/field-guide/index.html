@@ -649,7 +649,7 @@ npm run dev:testnet</code></pre></div>
         <tbody>
           <tr><td><code>allowed_recipients</code></td><td>Only these addresses may receive funds.</td><td class="params"><code>{ recipients: [{ address, nickname? }] }</code></td></tr>
           <tr><td><code>denied_recipients</code></td><td>These addresses may not receive funds.</td><td class="params"><code>{ recipients: [...] }</code></td></tr>
-          <tr><td><code>denied_proposers</code></td><td>These signers may not propose transactions. The addresses sit under <code>recipients</code> for legacy reasons.</td><td class="params"><code>{ recipients: [...] }</code></td></tr>
+          <tr><td><code>denied_proposers</code></td><td>These signers may not propose transactions. The addresses sit under <code>recipients</code> for legacy reasons. Always on every chain (<code>"*"</code>).</td><td class="params"><code>{ recipients: [...] }</code></td></tr>
           <tr><td><code>transaction_limit_token_denominated</code></td><td>The most one transaction may move, per token. The zero address means the native asset.</td><td class="params"><code>{ limits: [{ address, amount }] }</code></td></tr>
           <tr><td><code>contract_param_restriction</code></td><td>Arguments of specific contract calls.</td><td class="params"><code>{ restrictions: [{ contractAddress, functionSignature, paramIndex, operator, value }] }</code></td></tr>
           <tr><td><code>denied_message_proposers</code></td><td>These signers may not request message signatures. Always on every chain (<code>"*"</code>).</td><td class="params"><code>{ recipients: [...] }</code></td></tr>
@@ -658,7 +658,7 @@ npm run dev:testnet</code></pre></div>
 
       <h3>How they combine</h3>
       <ul>
-        <li>There's one policy per type per chain, unless they have different approvers (see below). The chain is a chain ID string, or <code>"*"</code> for every chain, and a <code>"*"</code> policy and a chain-specific one of the same type both apply.</li>
+        <li>There's one policy per type per chain, unless they have different approvers (see below). The chain is a chain ID string. Only the two proposer lists use <code>"*"</code>, for every chain; to cover several chains with any other type, create one policy per chain.</li>
         <li>Any policy can carry an <code>approval</code>: <code>{ window, approvers }</code>. That makes it a gate rather than a rule. A transaction or message outside its params is held until every approver approves within the window, instead of being rejected. Several gates of one type and chain can sit side by side if their approvers differ.</li>
         <li>An allowlist and a blocklist both apply, so an address on both is blocked.</li>
         <li>Updating a policy replaces its params, so send the full list.</li>
