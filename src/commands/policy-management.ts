@@ -6,7 +6,6 @@ import {
   ADDRESS_PATTERN,
   CONTRACT_PRESETS,
   CREATABLE_POLICY_TYPES,
-  MESSAGE_POLICY_TYPES,
   NATIVE_ADDRESS,
   POLICY_OPERATORS,
   POLICY_TYPE_LABEL,
@@ -16,6 +15,7 @@ import {
   buildResolveLabel,
   chainLabel,
   describePolicy,
+  isChainless,
   policyChainOptions,
 } from "../policies.js";
 import { pickOrganisation, select } from "../prompts.js";
@@ -300,8 +300,9 @@ export async function addPolicy(
       type = choice as PolicyType;
     }
 
-    // A message has no chain, so Salt takes message policies only on every chain.
-    if (chain === undefined && MESSAGE_POLICY_TYPES.includes(type)) chain = "*";
+    // The proposer lists apply on every network ("*"); every other type names one chain
+    // (salt-sdk 0.0.46 refuses to create those on "*").
+    if (chain === undefined && isChainless(type)) chain = "*";
 
     if (chain === undefined) {
       const choice = await select({
@@ -326,7 +327,7 @@ export async function addPolicy(
     const built = await buildParams(type, proposerOptions ?? []);
     if (built === GO_BACK) {
       chain = undefined; // back to chain selection
-      if (MESSAGE_POLICY_TYPES.includes(type)) type = undefined; // no chain step to go back to
+      if (isChainless(type)) type = undefined; // no chain step to go back to
       continue;
     }
     if (built === CANCEL) return;

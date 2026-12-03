@@ -1,5 +1,5 @@
 import { formatUnits } from "viem";
-import type { ContractParamRestrictionOperator, Policy, PolicyType, Salt } from "salt-sdk";
+import { CHAINLESS_POLICY_TYPES, type ContractParamRestrictionOperator, type Policy, type PolicyType, type Salt } from "salt-sdk";
 import { CHAIN_NAME_BY_ID } from "./chains.js";
 
 export const NATIVE_ADDRESS = "0x0000000000000000000000000000000000000000";
@@ -67,7 +67,7 @@ export const POLICY_TYPE_LABEL: Record<PolicyType, string> = {
 export const CREATABLE_POLICY_TYPES: { value: PolicyType; label: string; hint: string }[] = [
   { value: "allowed_recipients", label: POLICY_TYPE_LABEL.allowed_recipients, hint: "only these addresses may receive funds" },
   { value: "denied_recipients", label: POLICY_TYPE_LABEL.denied_recipients, hint: "these addresses may not receive funds" },
-  { value: "denied_proposers", label: POLICY_TYPE_LABEL.denied_proposers, hint: "these signers may not initiate transfers" },
+  { value: "denied_proposers", label: POLICY_TYPE_LABEL.denied_proposers, hint: "these signers may not initiate transfers (all chains)" },
   {
     value: "denied_message_proposers",
     label: POLICY_TYPE_LABEL.denied_message_proposers,
@@ -96,11 +96,18 @@ export const RECIPIENT_TYPES: PolicyType[] = [
 /** Types that list the account's own signers, matched against the proposer rather than a recipient. */
 export const PROPOSER_TYPES: PolicyType[] = ["denied_proposers", "denied_message_proposers"];
 
-/**
- * Types that govern message signatures rather than transactions. A message has no chain, so
- * Salt accepts these only on every chain ("*").
- */
+/** Types that govern message signatures rather than transactions. */
 export const MESSAGE_POLICY_TYPES: PolicyType[] = ["denied_message_proposers"];
+
+/**
+ * Whether a policy type applies on every network, with chain `"*"`: the two proposer lists
+ * (salt-sdk's `CHAINLESS_POLICY_TYPES`). From salt-sdk 0.0.46 every other type names one chain,
+ * and the SDK refuses to create one on `"*"`. Policies of those types made on `"*"` before then
+ * can still be read, edited and deleted.
+ */
+export function isChainless(type: PolicyType): boolean {
+  return CHAINLESS_POLICY_TYPES.includes(type);
+}
 
 export const POLICY_OPERATORS: { value: ContractParamRestrictionOperator; label: string }[] = [
   { value: "eq", label: "eq — equals" },
@@ -111,11 +118,9 @@ export const POLICY_OPERATORS: { value: ContractParamRestrictionOperator; label:
   { value: "gte", label: "gte — greater than or equal (numeric)" },
 ];
 
+/** The chains a new policy of a type that isn't {@link isChainless} can name: one chain each. */
 export function policyChainOptions(): { value: string; label: string }[] {
-  return [
-    { value: "*", label: "All chains (*)" },
-    ...Object.entries(CHAIN_NAME_BY_ID).map(([id, name]) => ({ value: id, label: `${name} (${id})` })),
-  ];
+  return Object.entries(CHAIN_NAME_BY_ID).map(([id, name]) => ({ value: id, label: `${name} (${id})` }));
 }
 
 export function chainLabel(chain: string): string {

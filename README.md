@@ -403,9 +403,15 @@ start with one listing every signer, so nobody on a new account can sign
 messages until an owner removes them from it. **Verify account backup** signs
 messages too.
 
-A policy on all chains (`*`) and one on a specific chain, of the same type, are
-checked as one combined list on that chain: an address on either whitelist is
-allowed, and both blocklists, limits and restrictions apply.
+From salt-sdk 0.0.46, only the two proposer lists (**denied proposers** and
+**denied message proposers**) apply on all chains (`*`). Every other policy
+names one chain, so Manage policies no longer offers "All chains" for them:
+to cover several chains, create one per chain. Accounts can still hold `*`
+policies of other types made before then, and the app reads, edits and deletes
+them. Salt checked such a `*` policy and one on a specific chain, of the same
+type, as one combined list on that chain (an address on either whitelist
+allowed; both blocklists, limits and restrictions applying), and the app's
+policy pre-flight and Send's whitelist still treat them that way.
 
 From salt-sdk 0.0.46, a policy can carry an **approval**: a list of
 collaborators and a time window. That makes it a gate rather than a rule.

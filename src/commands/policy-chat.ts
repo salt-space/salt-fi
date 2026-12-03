@@ -7,6 +7,7 @@ import * as p from "@clack/prompts";
 import type { Salt } from "salt-sdk";
 import { CHAIN_NAME_BY_ID } from "../chains.js";
 import { formatSaltError } from "../errors.js";
+import { isChainless } from "../policies.js";
 import { pickOrganisation } from "../prompts.js";
 import type { SaltWalletClient } from "../wallet.js";
 
@@ -20,7 +21,7 @@ A policy is attached to one account and one chain, and constrains which transact
 
 - allowed_recipients — { recipients: [{ address, nickname? }] }. A whitelist: only these addresses may RECEIVE funds; a transfer to any other address is a breach.
 - denied_recipients — { recipients: [...] }. These addresses may NOT receive funds. If an address is on both allowed and denied lists, denied wins.
-- denied_proposers — { recipients: [...] }. IMPORTANT QUIRK: for legacy reasons the addresses live under the "recipients" key, but they are matched against the transaction's PROPOSER (the human signer initiating the transfer), not the recipient. This is what blocks a signer from initiating transfers out of the account.
+- denied_proposers — { recipients: [...] }. IMPORTANT QUIRK: for legacy reasons the addresses live under the "recipients" key, but they are matched against the transaction's PROPOSER (the human signer initiating the transfer), not the recipient. This is what blocks a signer from initiating transfers out of the account. Chain must be "*": it applies on every network.
 - denied_message_proposers — { recipients: [...] }. Like denied_proposers, but for message signatures (personal_sign and typed data) instead of transactions: the listed signers may not request one from the account. Chain must be "*" (a message has no chain). New accounts start with one listing every human signer, so nobody can sign messages until an owner removes them from it. The account paying one of Salt's own fees is exempt.
 - transaction_limit_token_denominated — { limits: [{ address, amount, isWarningSuppressed? }] }. Caps the amount a SINGLE transaction may transfer, per token. "address" is the token contract address; use the zero address (0x0000000000000000000000000000000000000000) for the chain's native asset. "amount" is an integer STRING in the token's base units (wei for 18-decimal tokens; e.g. 1 USDC with 6 decimals = "1000000"). The cap is per-transaction, NOT cumulative across transactions.
 - contract_param_restriction — { restrictions: [{ contractAddress, functionSignature, paramIndex, operator, value }] }. Restricts the arguments of a contract call. Only applies to transactions calling functionSignature on contractAddress; the decoded argument at paramIndex (zero-based) must satisfy operator/value. functionSignature is human-readable without the "function" keyword, e.g. "transfer(address,uint256)". operator is one of eq, neq, lt, lte, gt, gte — but lt/lte/gt/gte are numeric-only (uint*/int*); address/bool/bytes*/string support only eq/neq. value is an integer string for numeric params, or the literal value (case-insensitive) otherwise. Do NOT supply a solidityType — it's derived automatically.
@@ -32,13 +33,13 @@ Any policy may also carry an "approval": { window, approvers }. That makes it a 
 # Critical rules
 
 - At most ONE policy per (type, chain, approvers) on an account, so one rule (no approval) per type and chain. Creating a duplicate fails. To express several constraints of one type, put them all in that single policy's params array.
-- "chain" is a STRING: a numeric chain ID like "11155111", or "*" to apply on every chain. A "*" policy and a specific-chain policy of the same type are checked as ONE combined list on that chain: a "*" whitelist extends the chain's whitelist (an address on either is allowed), and for deny lists, limits and restrictions both sets of entries apply.
+- "chain" is a STRING. denied_proposers and denied_message_proposers apply on every network: their chain is always "*". Every other type names ONE chain by its numeric chain ID, like "11155111". Salt refuses to create one of those on "*", so to cover several chains (e.g. "copy my whitelist to all chains"), create one policy per chain. Some accounts still hold "*" policies of other types, made before Salt stopped accepting them; those can be read, updated and deleted, not created.
 - update_policy REPLACES the params entirely — it is not a patch. To add one recipient to a whitelist, you must resend the full desired recipients array (fetch the current policy first, then send current + new).
 - You cannot change a policy's type or chain via update — delete and recreate instead.
 
 Known chain IDs in this app: ${Object.entries(CHAIN_NAME_BY_ID)
   .map(([id, name]) => `${id} (${name})`)
-  .join(", ")}, plus "*" for all chains.
+  .join(", ")}, plus "*" for the two proposer types.
 
 # How to behave
 
@@ -122,7 +123,10 @@ function buildTools(ctx: PolicyChatContext) {
           ],
           description: "Policy type.",
         },
-        chain: { type: "string", description: 'Chain ID string like "11155111", or "*" for all chains.' },
+        chain: {
+          type: "string",
+          description: 'Chain ID string like "11155111". "*" only for denied_proposers and denied_message_proposers, which always apply on every chain.',
+        },
         params: {
           type: "object",
           description:
@@ -133,8 +137,10 @@ function buildTools(ctx: PolicyChatContext) {
     },
     run: async (args) => {
       const label = accountLabel(accountNameById, args.accountId);
+      // The proposer lists apply on every network, and salt-sdk 0.0.46 refuses any other chain for them.
+      const chain = isChainless(args.type) ? "*" : args.chain;
       p.note(
-        `account: ${label}\ntype:    ${args.type}\nchain:   ${args.chain}\nparams:\n${jsonResult(args.params)}`,
+        `account: ${label}\ntype:    ${args.type}\nchain:   ${chain}\nparams:\n${jsonResult(args.params)}`,
         "Proposed new policy",
       );
       const ok = await p.confirm({ message: `Create this policy on ${label}?` });
@@ -144,7 +150,7 @@ function buildTools(ctx: PolicyChatContext) {
           accountId: args.accountId,
           organisationId,
           type: args.type,
-          chain: args.chain,
+          chain,
           params: args.params as never,
         }),
       );
