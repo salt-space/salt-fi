@@ -360,13 +360,15 @@ Creating an account and sending a transaction can cost a small fee; see
   (proposed/signed/broadcast — see
   [`docs/transaction-stages.md`](docs/transaction-stages.md) for exactly
   what each stage means), and the transaction hash once broadcast.
-- **Swap assets** — swap one of the account's ERC-20 tokens for another. Two
-  paths: **Fast swap** (Uniswap v3 — an immediate on-chain swap, no API key)
-  and **Slow swap** (Turbine — coming soon). Fast swap quotes across Uniswap's
-  fee tiers, picks the best, then runs the `approve` and the swap as MPC
-  ceremonies from the account itself. Uniswap v3 is deployed on Sepolia, so
+- **Swap assets** — swap one of the account's ERC-20 tokens for another, or
+  for the chain's native currency. Two paths: **Fast swap** (Uniswap v3 — an
+  immediate on-chain swap, no API key) and **Slow swap** (Turbine — coming
+  soon). Fast swap quotes across Uniswap's fee tiers, picks the best, then runs
+  the `approve` and the swap as MPC ceremonies from the account itself. Uniswap v3 is deployed on Sepolia, so
   unlike a mainnet-only aggregator this works on testnet today (e.g. USDC ↔
-  WETH). ERC-20 → ERC-20 only for now (wrap native first). See
+  WETH). Fast swap sells ERC-20s only (wrap native first), and can buy the
+  chain's native currency (ETH, or POL on Polygon), e.g. USDC → ETH for gas:
+  it swaps into the wrapped token and unwraps it in the same transaction. See
   [`docs/swap.md`](docs/swap.md).
 
 ### Policies

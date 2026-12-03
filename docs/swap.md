@@ -1,7 +1,7 @@
 # Swapping assets
 
-"Swap assets" swaps one of a Salt account's ERC-20 tokens for another. There
-are two paths:
+"Swap assets" swaps one of a Salt account's ERC-20 tokens for another, or for
+the chain's native currency. There are two paths:
 
 - **Fast swap** — an immediate on-chain swap via **Uniswap v3**. No API key,
   no external service; it's pure on-chain contracts.
@@ -18,14 +18,16 @@ and Robo Guardians nudged automatically), exactly like "Send assets".
 
 1. Pick the account (one you're a signer on) and the chain.
 2. Pick the token to sell (from the account's own balances) and the token to
-   buy (a curated shortcut list, or paste any ERC-20 address), the amount, and
-   a max slippage (default 0.5%).
+   buy (the chain's native currency, a curated shortcut list, or paste any
+   ERC-20 address), the amount, and a max slippage (default 0.5%).
 3. The app quotes your pair across Uniswap's three fee tiers (0.05% / 0.3% /
    1%) via QuoterV2 and picks the best output. `amountOutMinimum` is derived
    from that quote and your slippage.
 4. If the router's allowance is short, an `approve` ceremony runs first, then
    the swap ceremony (`SwapRouter02.exactInputSingle`). The bought tokens land
-   back in the same account.
+   back in the same account. Buying the native currency quotes and swaps into
+   the wrapped token instead, then unwraps it in the same transaction (see
+   Scope below).
 
 ## Policy checks
 
@@ -53,9 +55,15 @@ choice applies.
 
 ## Scope (v1)
 
-- **ERC-20 → ERC-20 only.** To swap the chain's native currency, wrap it to
-  WETH first and swap that. Native in/out (which needs the router's
-  `msg.value` wrapping and a `multicall` + `unwrapWETH9`) is a follow-up.
+- **Sells ERC-20s; buys ERC-20s or native.** To sell the chain's native
+  currency, wrap it to WETH first and swap that (selling native directly, which
+  needs the router's `msg.value` wrapping, is a follow-up). Buying it, e.g.
+  USDC → ETH for gas, is the "ETH (native)" choice at the top of the buy list
+  (POL on Polygon): one SwapRouter02 `multicall` that swaps into the wrapped
+  token, held by the router (`ADDRESS_THIS`), then `unwrapWETH9`s it to the
+  account, with the slippage floor as the unwrap minimum
+  (`encodeSwapToNative` in `src/uniswap.ts`). It isn't offered when selling the
+  wrapped token itself, since that's an unwrap rather than a swap.
 - **Testable on Sepolia today.** Uniswap v3 is deployed on Sepolia with liquid
   WETH/USDC pools, so fast swap works end-to-end on a Salt Sepolia account —
   unlike mainnet-only aggregators (1inch, and Turbine, which were both ruled
