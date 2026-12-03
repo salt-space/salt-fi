@@ -97,7 +97,12 @@ const QUOTER_V2_ABI = parseAbi([
 const SWAP_ROUTER_02_ABI = parseAbi([
   "struct ExactInputSingleParams { address tokenIn; address tokenOut; uint24 fee; address recipient; uint256 amountIn; uint256 amountOutMinimum; uint160 sqrtPriceLimitX96; }",
   "function exactInputSingle(ExactInputSingleParams params) payable returns (uint256 amountOut)",
+  "function unwrapWETH9(uint256 amountMinimum, address recipient) payable",
+  "function multicall(bytes[] data) payable returns (bytes[] results)",
 ]);
+
+/** SwapRouter02's stand-in recipient for "the router itself" (`Constants.ADDRESS_THIS`), so a later call in the same multicall can spend the output. */
+export const ROUTER_ADDRESS_THIS: Address = "0x0000000000000000000000000000000000000002";
 
 export const ERC20_ABI = parseAbi([
   "function approve(address spender, uint256 amount) returns (bool)",
@@ -159,4 +164,33 @@ export function encodeExactInputSingle(params: {
     functionName: "exactInputSingle",
     args: [{ ...params, sqrtPriceLimitX96: 0n }],
   });
+}
+
+/**
+ * Swap `tokenIn` for the chain's native currency (ETH, POL…) in one router call: swap into the wrapped
+ * native token, held by the router (`ROUTER_ADDRESS_THIS`), then `unwrapWETH9` it to `recipient`. The
+ * minimum applies to both steps, so a short fill reverts the whole call.
+ */
+export function encodeSwapToNative(params: {
+  tokenIn: Address;
+  wrappedNative: Address;
+  fee: number;
+  recipient: Address;
+  amountIn: bigint;
+  amountOutMinimum: bigint;
+}): `0x${string}` {
+  const swap = encodeExactInputSingle({
+    tokenIn: params.tokenIn,
+    tokenOut: params.wrappedNative,
+    fee: params.fee,
+    recipient: ROUTER_ADDRESS_THIS,
+    amountIn: params.amountIn,
+    amountOutMinimum: params.amountOutMinimum,
+  });
+  const unwrap = encodeFunctionData({
+    abi: SWAP_ROUTER_02_ABI,
+    functionName: "unwrapWETH9",
+    args: [params.amountOutMinimum, params.recipient],
+  });
+  return encodeFunctionData({ abi: SWAP_ROUTER_02_ABI, functionName: "multicall", args: [[swap, unwrap]] });
 }

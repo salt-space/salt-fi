@@ -9,6 +9,7 @@ import { fetchAccountTokens, formatBalanceHint } from "../token-balances.js";
 import {
   encodeApprove,
   encodeExactInputSingle,
+  encodeSwapToNative,
   ERC20_ABI,
   KNOWN_TOKENS_BY_CHAIN,
   quoteBestFee,
@@ -28,7 +29,7 @@ export async function swapFlow(salt: Salt, walletClient: SaltWalletClient): Prom
     message: "Which kind of swap?",
     options: [
       { value: "aggregated", label: "Aggregated swap (LI.FI)", hint: "best route across DEXes; swaps native ETH too" },
-      { value: "fast", label: "Fast swap (Uniswap v3)", hint: "direct Uniswap v3; ERC-20 → ERC-20 only" },
+      { value: "fast", label: "Fast swap (Uniswap v3)", hint: "direct Uniswap v3; sells ERC-20s, buys ERC-20s or native ETH/POL" },
       { value: "slow", label: "Slow swap (Turbine)", hint: "patient intent order; better price, not instant (Ethereum)" },
     ],
   });
@@ -372,7 +373,7 @@ async function fastSwapFlow(salt: Salt, walletClient: SaltWalletClient): Promise
   );
   if (sellable.length === 0) {
     p.log.info(
-      `No swappable ERC-20 balances on ${chainName}. (Fast swap is ERC-20 → ERC-20 for now — native ${chain.nativeCurrency.symbol} isn't supported yet; wrap it to W${chain.nativeCurrency.symbol} first.)`,
+      `No swappable ERC-20 balances on ${chainName}. (Fast swap only sells ERC-20s: to sell native ${chain.nativeCurrency.symbol}, wrap it to W${chain.nativeCurrency.symbol} first.)`,
     );
     return;
   }
@@ -389,20 +390,33 @@ async function fastSwapFlow(salt: Salt, walletClient: SaltWalletClient): Promise
   const sellToken = sellable[sellIndex];
   const sellAddress = sellToken.address as Address;
 
-  // --- buy token (curated list for the chain, minus the sell token, or manual) ---
+  // --- buy token (the chain's native currency, the curated list minus the sell token, or manual) ---
   const MANUAL = "__manual";
+  const NATIVE_BUY = "__native";
+  const nativeSymbol = chain.nativeCurrency.symbol;
+  const wrappedSymbol =
+    KNOWN_TOKENS_BY_CHAIN[chainId]?.find((t) => t.address.toLowerCase() === deployment.weth.toLowerCase())?.symbol ?? `W${nativeSymbol}`;
+  // Native out = swap into the wrapped token and unwrap it in the same router call. Not offered when
+  // selling the wrapped token itself: that's an unwrap, not a swap, and there's no pool for it.
+  const offerNative = sellAddress.toLowerCase() !== deployment.weth.toLowerCase();
   const known = (KNOWN_TOKENS_BY_CHAIN[chainId] ?? []).filter((t) => t.address.toLowerCase() !== sellAddress.toLowerCase());
   const buyChoice = await select({
     message: "Swap into which asset?",
     options: [
+      ...(offerNative
+        ? [{ value: NATIVE_BUY, label: `${nativeSymbol} (native)`, hint: `delivered as ${nativeSymbol}, ready to pay gas on ${chainName}` }]
+        : []),
       ...known.map((t) => ({ value: t.address as string, label: t.symbol, hint: t.address })),
       { value: MANUAL, label: "Other token (enter address)" },
     ],
   });
   if (p.isCancel(buyChoice)) return;
+  const isNativeBuy = buyChoice === NATIVE_BUY;
 
   let buyAddress: Address;
-  if (buyChoice === MANUAL) {
+  if (isNativeBuy) {
+    buyAddress = deployment.weth; // quoted and swapped as the wrapped token, then unwrapped
+  } else if (buyChoice === MANUAL) {
     const manual = await p.text({
       message: "Token address to buy",
       validate: (v) => (!v || !ADDRESS_PATTERN.test(v) ? "Enter a valid 0x-prefixed address" : undefined),
@@ -419,14 +433,19 @@ async function fastSwapFlow(salt: Salt, walletClient: SaltWalletClient): Promise
 
   let buyDecimals: number;
   let buySymbol: string;
-  try {
-    buyDecimals = await publicClient.readContract({ address: buyAddress, abi: ERC20_ABI, functionName: "decimals" });
-    buySymbol =
-      known.find((t) => t.address.toLowerCase() === buyAddress.toLowerCase())?.symbol ??
-      `${buyAddress.slice(0, 6)}…${buyAddress.slice(-4)}`;
-  } catch (err) {
-    p.log.error(`Couldn't read that token (is it an ERC-20 on ${chainName}?): ${(err as Error).message}`);
-    return;
+  if (isNativeBuy) {
+    buyDecimals = chain.nativeCurrency.decimals;
+    buySymbol = nativeSymbol;
+  } else {
+    try {
+      buyDecimals = await publicClient.readContract({ address: buyAddress, abi: ERC20_ABI, functionName: "decimals" });
+      buySymbol =
+        known.find((t) => t.address.toLowerCase() === buyAddress.toLowerCase())?.symbol ??
+        `${buyAddress.slice(0, 6)}…${buyAddress.slice(-4)}`;
+    } catch (err) {
+      p.log.error(`Couldn't read that token (is it an ERC-20 on ${chainName}?): ${(err as Error).message}`);
+      return;
+    }
   }
 
   // --- amount + slippage ---
@@ -480,20 +499,17 @@ async function fastSwapFlow(salt: Salt, walletClient: SaltWalletClient): Promise
     `Swap ${amountInput} ${sellToken.symbol} → ~${formatUnits(quote.amountOut, buyDecimals)} ${buySymbol}\n` +
       `  chain: ${chainName}\n` +
       `  fee tier: ${feePct}%\n` +
-      `  min received (after ${slippageInput || "0.5"}% slippage): ${formatUnits(amountOutMinimum, buyDecimals)} ${buySymbol}`,
+      `  min received (after ${slippageInput || "0.5"}% slippage): ${formatUnits(amountOutMinimum, buyDecimals)} ${buySymbol}` +
+      (isNativeBuy ? `\n  delivered as native ${nativeSymbol}: swapped into ${wrappedSymbol} and unwrapped in the same transaction` : ""),
     "Fast swap",
   );
   // Build the calldata + figure out whether an approval is needed, so the
   // policy check below evaluates the exact transactions we'll submit.
   const approveData = encodeApprove(deployment.swapRouter02, amountIn);
-  const swapData = encodeExactInputSingle({
-    tokenIn: sellAddress,
-    tokenOut: buyAddress,
-    fee: quote.fee,
-    recipient: accountAddress,
-    amountIn,
-    amountOutMinimum,
-  });
+  const swapParams = { tokenIn: sellAddress, fee: quote.fee, recipient: accountAddress, amountIn, amountOutMinimum };
+  const swapData = isNativeBuy
+    ? encodeSwapToNative({ ...swapParams, wrappedNative: deployment.weth })
+    : encodeExactInputSingle({ ...swapParams, tokenOut: buyAddress });
 
   let approveNeeded: boolean;
   try {
