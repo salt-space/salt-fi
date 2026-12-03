@@ -152,7 +152,7 @@ export async function runMenu(salt: Salt, walletClient: SaltWalletClient): Promi
       title: "Fees (x402)",
       entries: [
         { value: "fee-quote", label: "Show what Salt charges", hint: "per operation, per chain", run: () => showFeeQuoteFlow(salt) },
-        { value: "fee-payer", label: "Choose who pays", hint: "signer / sponsor wallet / Salt account / nobody", run: () => chooseFeePayerFlow(salt, walletClient) },
+        { value: "fee-payer", label: "Choose who pays", hint: "signer / sponsor wallet / Salt account / sending account / nobody", run: () => chooseFeePayerFlow(salt, walletClient) },
         { value: "fee-presign", label: "Toggle pre-signed payment", hint: "sign up front (one request) vs pay on the 402", run: () => togglePresignFlow() },
         { value: "fee-batch", label: "Pre-sign a batch", hint: "sign N fee authorisations now, spend one per call later", run: () => presignBatchFlow(salt, walletClient) },
         { value: "fee-stash", label: "View / clear the pre-signed stash", run: () => viewStashFlow() },

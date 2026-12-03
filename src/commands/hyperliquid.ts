@@ -74,6 +74,7 @@ import { aggregateMarginSources } from "../margin-router.js";
 import { isAlreadyFunded, planFunding, sellHopMeetsMinimum, type FundingRequirement, type FundingStep, type MarginSources } from "../margin-router-math.js";
 import { pickOrganisation, select } from "../prompts.js";
 import type { SaltWalletClient } from "../wallet.js";
+import { spendableAfterFees } from "./fee-reserve.js";
 
 const ADDRESS_PATTERN = /^0x[0-9a-fA-F]{40}$/;
 /** HYPE held back from any HyperEVM→Spot HYPE route to cover that transfer's own gas (HYPE is the HyperEVM gas token). */
@@ -1247,15 +1248,27 @@ export async function hyperliquidDepositFlow(salt: Salt, walletClient: SaltWalle
   const s = p.spinner();
   s.start("Checking your Arbitrum USDC balance");
   let usdcAvailable: number;
+  let usdcRaw: bigint;
   try {
-    const raw = await publicClient.readContract({ address: usdc, abi: erc20Abi, functionName: "balanceOf", args: [accountAddress] });
-    usdcAvailable = Number(formatUnits(raw, 6));
+    usdcRaw = await publicClient.readContract({ address: usdc, abi: erc20Abi, functionName: "balanceOf", args: [accountAddress] });
+    usdcAvailable = Number(formatUnits(usdcRaw, 6));
     s.stop(`Arbitrum One USDC available: ${fmtNum(usdcAvailable)}`);
   } catch (err) {
     s.stop("Couldn't read your Arbitrum USDC balance");
     reportError(err);
     return;
   }
+  // When the account pays its own fee from this USDC, the fee settles first, so leave it behind.
+  const afterFee = await spendableAfterFees(salt, walletClient, {
+    account: { id: accountId, name: account.name },
+    chainId: Number(chainId),
+    chainName: "Arbitrum One",
+    token: { address: usdc, symbol: "USDC", decimals: 6 },
+    balance: usdcRaw,
+    done: "deposited",
+  });
+  if (afterFee === null) return;
+  usdcAvailable = Number(formatUnits(afterFee, 6));
   if (usdcAvailable < HL_MIN_DEPOSIT_USDC) {
     p.log.warn(
       `You need at least ${HL_MIN_DEPOSIT_USDC} USDC on Arbitrum One to deposit (Hyperliquid's minimum). ` +
