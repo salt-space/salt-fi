@@ -124,6 +124,46 @@ export function chainLabel(chain: string): string {
   return CHAIN_NAME_BY_ID[chain] ? `${CHAIN_NAME_BY_ID[chain]} (${chain})` : chain;
 }
 
+/** An address an account's whitelist lets it send to, with the nickname a policy gives it. */
+export interface WhitelistEntry {
+  address: string;
+  nickname?: string;
+}
+
+/**
+ * Who an account's whitelist lets it send to on `chainId`. Salt checks the chain's own
+ * `allowed_recipients` list and the all-chains (`*`) one as one combined list, so an address on
+ * either is listed: the chain's own entries first, then the all-chains ones. An address also on a
+ * `denied_recipients` list there (the chain's or the all-chains one) is left out, since the
+ * blocklist still applies. Each address appears once, matched case-insensitively, with the first
+ * nickname any list gives it. Undefined when no whitelist applies on the chain, so any address
+ * not denied may receive.
+ */
+export function whitelistOn(policies: Policy[], chainId: string): WhitelistEntry[] | undefined {
+  const applies = (policy: Policy) => policy.chain === chainId || policy.chain === "*";
+  const recipients = (policy: Policy) => (policy.params as { recipients?: WhitelistEntry[] }).recipients ?? [];
+  const whitelists = policies
+    .filter((policy) => policy.type === "allowed_recipients" && applies(policy))
+    // The chain's own list first; sort is stable, so policy order holds otherwise.
+    .sort((a, b) => Number(a.chain === "*") - Number(b.chain === "*"));
+  if (whitelists.length === 0) return undefined;
+  const denied = new Set(
+    policies
+      .filter((policy) => policy.type === "denied_recipients" && applies(policy))
+      .flatMap(recipients)
+      .map((r) => r.address.toLowerCase()),
+  );
+  const byAddress = new Map<string, WhitelistEntry>();
+  for (const r of whitelists.flatMap(recipients)) {
+    const key = r.address.toLowerCase();
+    if (denied.has(key)) continue;
+    const seen = byAddress.get(key);
+    if (!seen) byAddress.set(key, { address: r.address, ...(r.nickname ? { nickname: r.nickname } : {}) });
+    else if (!seen.nickname && r.nickname) seen.nickname = r.nickname;
+  }
+  return [...byAddress.values()];
+}
+
 /**
  * A contract_param_restriction template: pre-fills the function/param/operator
  * so the user only supplies the compared value (usually an address). "Custom"

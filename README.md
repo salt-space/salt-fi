@@ -352,8 +352,10 @@ Creating an account and sending a transaction can cost a small fee; see
   from an account you're a signer on. Checks balances across four testnets —
   Sepolia, Arbitrum Sepolia, Polygon Amoy, and Base Sepolia — so the asset
   picker doubles as the chain picker (e.g. "USDC on Base Sepolia"). Recipient
-  can be picked from other accounts in the same organisation, or entered
-  manually. Shows live signing progress (the account's Robo Guardians,
+  can be picked from the account's whitelist on that chain (its
+  allowed-recipients policies there and on all chains, named by nickname or by
+  the organisation's account and collaborator names), from other accounts in
+  the same organisation, or entered manually. Shows live signing progress (the account's Robo Guardians,
   nudged automatically), a per-stage timing breakdown
   (proposed/signed/broadcast — see
   [`docs/transaction-stages.md`](docs/transaction-stages.md) for exactly
