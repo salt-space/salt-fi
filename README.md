@@ -521,7 +521,7 @@ All the settings, all optional (`.env.example` has them, commented out):
 
 ## License
 
-The source code in this repository is licensed under the [Apache License 2.0](./LICENSE).
+The source code in this repository is licensed under the [MIT License](./LICENSE).
 
 The licence applies only to the source code contained in this repository. It does not grant rights to Salt's trademarks, branding, proprietary software, hosted services, APIs or other intellectual property.
 
