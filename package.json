@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "description": "A terminal app for getting started with the Salt SDK.",
   "author": "Tamlyn Rudolph",
-  "license": "Apache-2.0",
+  "license": "MIT",
   "type": "module",
   "main": "dist/index.js",
   "scripts": {
