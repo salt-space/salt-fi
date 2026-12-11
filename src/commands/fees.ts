@@ -180,7 +180,7 @@ export async function chooseFeePayerFlow(salt: Salt, walletClient: SaltWalletCli
             hint:
               mode === "sender"
                 ? `the transaction's own chain if quoted, else ${chainName(network.shardRegistryChain.id)}`
-                : "the payer's own chain if quoted, else the first",
+                : chainName(network.shardRegistryChain.id),
           },
           ...q.accepts.map((o) => ({ value: o.chainId as number, label: chainName(o.chainId), hint: `chain ${o.chainId}` })),
         ],

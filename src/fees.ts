@@ -43,7 +43,11 @@ export interface FeeConfig {
   mode: FeeMode;
   /** Sign the payment ahead of the call (one request) instead of reacting to a 402 (two). */
   presign: boolean;
-  /** Preferred fee chain id. Unset = the payer's own chain if the backend quotes it, else the first quote. */
+  /**
+   * Fee chain id. Unset = the signer's chain (the shard-registry chain), or in `sender` mode the
+   * transaction's chain when the backend quotes it. From salt-sdk 0.0.47 a payer is never moved to
+   * another quoted chain: one on a chain the fee isn't offered on is refused with `PayerChainError`.
+   */
   chainId?: number;
   /** Sponsor private key for `wallet` mode. */
   sponsorKey?: `0x${string}`;
@@ -301,7 +305,7 @@ async function preflight(walletClient: SaltWalletClient, cfg: FeeConfig, payer: 
   const owner = (payer.account as { address?: string } | undefined)?.address;
   if (chainId === undefined || !owner) return;
   const option = quote.accepts.find((o) => o.chainId === chainId);
-  if (!option) return; // a chain mismatch is reported, with its own message, where the payment is built
+  if (!option) return; // a chain mismatch is reported where the payment is built (noQuoteForPayer, or the SDK's PayerChainError)
   const fee = BigInt(option.amount);
   const have = await readBalance(chainId, option.asset, owner);
   if (have === undefined || have >= fee) return;

@@ -10,6 +10,7 @@ import {
   InvalidSigner,
   KeyshareBackupFailedError,
   KeyshareBackupUnavailableError,
+  PayerChainError,
   PaymentAuthorisationError,
   PolicyBreachError,
   RoboStatusError,
@@ -21,6 +22,7 @@ import {
 } from "salt-sdk";
 import { APPROVAL_ERROR_HINT } from "./approvals.js";
 import { CHAIN_NAME_BY_ID } from "./chains.js";
+import { chainName } from "./fees.js";
 import { MESSAGE_POLICY_TYPES, POLICY_TYPE_LABEL } from "./policies.js";
 
 /**
@@ -117,6 +119,16 @@ export function formatSaltError(err: unknown): string {
   }
   if (err instanceof TransactionRevertedError) {
     return `${err.message}. Gas was spent; nothing else changed.`;
+  }
+  if (err instanceof PayerChainError) {
+    // salt-sdk 0.0.47 pays only on the payer's own chain. Before, it quietly paid on the first chain
+    // Salt quoted instead.
+    const offered = [...new Set(err.options.map((o) => (o.chainId === undefined ? o.network : chainName(o.chainId))))].join(", ");
+    const where = err.chainId === undefined ? "isn't on any chain" : `is on ${chainName(err.chainId)}`;
+    return (
+      `The fee payer (${err.payer}) ${where}, and Salt takes this fee only on ${offered}. Nothing was signed or paid. ` +
+      'Choose one of those under Fees (x402) → "Choose who pays", or set SALT_FEE_CHAIN in .env, then start again.'
+    );
   }
   if (err instanceof PaymentAuthorisationError) {
     return `The fee payer (${err.payer}) couldn't sign Salt's fee, so nothing was created and starting again is a clean retry.\n${formatSaltError(err.cause)}`;

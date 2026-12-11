@@ -3,6 +3,7 @@ import {
   BroadcastRejectedError,
   InsufficientPermissions,
   KeyshareBackupUnavailableError,
+  PayerChainError,
   PaymentAuthorisationError,
   PolicyBreachError,
   RoboStatusError,
@@ -124,6 +125,18 @@ describe("formatSaltError · salt-sdk 0.0.45 errors", () => {
     expect(formatSaltError(new PaymentAuthorisationError("0xpayer", undefined, cause))).toBe(
       "The fee payer (0xpayer) couldn't sign Salt's fee, so nothing was created and starting again is a clean retry.\n" +
         formatSaltError(cause),
+    );
+  });
+
+  it("says which chains a fee can be paid on when the payer is on another (salt-sdk 0.0.47)", () => {
+    const terms = (chainId: number, network: string) => ({ chainId, network, asset: "0xusdc", amount: "100000", payTo: "0xsalt" }) as never;
+    const err = new PayerChainError("0xpayer", 11155111, [terms(421614, "eip155:421614"), terms(84532, "eip155:84532")]);
+    expect(formatSaltError(err)).toBe(
+      "The fee payer (0xpayer) is on Sepolia, and Salt takes this fee only on Arbitrum Sepolia, Base Sepolia. Nothing was signed or paid. " +
+        'Choose one of those under Fees (x402) → "Choose who pays", or set SALT_FEE_CHAIN in .env, then start again.',
+    );
+    expect(formatSaltError(new PayerChainError("0xpayer", undefined, [terms(421614, "eip155:421614")]))).toMatch(
+      /^The fee payer \(0xpayer\) isn't on any chain, and Salt takes this fee only on Arbitrum Sepolia\./,
     );
   });
 });

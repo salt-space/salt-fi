@@ -500,7 +500,7 @@ All the settings, all optional (`.env.example` has them, commented out):
 | `SALT_FEE_PAYER` | Who pays: `signer`, `wallet`, `account`, `sender` or `none` (above). |
 | `SALT_FEE_PAYER_KEY` | The sponsor wallet's private key, for `wallet`. |
 | `SALT_FEE_ACCOUNT_ID` | The paying Salt account's id, for `account`. |
-| `SALT_FEE_CHAIN` | The chain id to pay on, e.g. `84532` for Base Sepolia. Unset, the payer pays on its own chain when Salt accepts payment there; with `sender`, on the transaction's chain when Salt accepts payment there, else on Arbitrum One (Arbitrum Sepolia on testnet). |
+| `SALT_FEE_CHAIN` | The chain id to pay on, e.g. `84532` for Base Sepolia. Unset, the payer pays on Arbitrum One (Arbitrum Sepolia on testnet); with `sender`, on the transaction's chain when Salt accepts payment there, else on Arbitrum One (Arbitrum Sepolia on testnet). The fee is only ever paid on that chain: if Salt doesn't accept payment there, the action stops before anything is signed and lists the chains it does accept. |
 | `SALT_FEE_MAX_USDC` | Refuse any single payment above this many USDC (default `25`). |
 | `SALT_FEE_PRESIGN` | `1` signs each payment up front (as **Toggle pre-signed payment**). |
 | `SALT_FEE_PREFLIGHT` | `0` skips the check that the payer holds the fee. |
